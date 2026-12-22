@@ -576,12 +576,8 @@ def test_parallel_tool_call_message_stops_for_results() -> None:
     """A merged assistant message with unanswered calls reports ``toolUse``."""
     items = [
         _user_item("Inspect both files."),
-        _function_call_item(
-            name="read", call_id="c1", arguments='{"path":"a"}', item_id="fc1"
-        ),
-        _function_call_item(
-            name="read", call_id="c2", arguments='{"path":"b"}', item_id="fc2"
-        ),
+        _function_call_item(name="read", call_id="c1", arguments='{"path":"a"}', item_id="fc1"),
+        _function_call_item(name="read", call_id="c2", arguments='{"path":"b"}', item_id="fc2"),
         _function_output_item(call_id="c2", output="second file", item_id="fo2"),
         _function_output_item(call_id="c1", output="first file", item_id="fo1"),
         _assistant_item("Both files inspected.", item_id="a2", response_id="r2"),
