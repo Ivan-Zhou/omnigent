@@ -2,7 +2,6 @@ from pathlib import Path
 
 import yaml
 
-
 WORKFLOW = yaml.safe_load(Path(".github/workflows/server-compat.yml").read_text())
 JOBS = WORKFLOW["jobs"]
 CANONICAL_REPO_GUARD = "github.repository == 'omnigent-ai/omnigent'"
