@@ -19,8 +19,11 @@ import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { isFeatureEnabled } from "@/lib/capabilities";
 import { SidebarDataContext } from "@/hooks/useSidebarData";
 import { sessionUpdatesSocket } from "@/lib/sessionUpdatesSocket";
-import type { Conversation } from "@/hooks/useConversations";
+import { type Conversation, useProjects } from "@/hooks/useConversations";
 import { rowSessionState } from "@/hooks/useSessionState";
+import { joinTitle } from "@/lib/documentTitle";
+import { getProject, projectByIdKey } from "@/lib/projectsApi";
+import type { Session } from "@/lib/types";
 import {
   factoryKeys,
   LEAD_IDENTITY_ID,
@@ -154,23 +157,22 @@ function useSidebarRosterSessionUpdates(
   const watchKey = useId();
   const rostersRef = useRef(rosters);
   rostersRef.current = rosters;
-  const watchedIdsKey = [
-    ...new Set(
-      rosters.flatMap(({ roles }) =>
-        roles
-          .slice(0, 100)
-          .flatMap((role) =>
-            !role.retired && role.active_session ? [role.active_session.id] : [],
-          ),
+  const previousWatchedIds = useRef<string[]>([]);
+  const watchedIds = replaceEqualDeep(
+    previousWatchedIds.current,
+    [
+      ...new Set(
+        rosters.flatMap(({ roles }) =>
+          roles
+            .slice(0, 100)
+            .flatMap((role) =>
+              !role.retired && role.active_session ? [role.active_session.id] : [],
+            ),
+        ),
       ),
-    ),
-  ]
-    .sort()
-    .join(",");
-  const watchedIds = useMemo(
-    () => (watchedIdsKey ? watchedIdsKey.split(",") : []),
-    [watchedIdsKey],
+    ].sort(),
   );
+  previousWatchedIds.current = watchedIds;
   useEffect(() => {
     if (!watchedIds.length) return;
     registerSummarySessions?.(watchKey, watchedIds);
@@ -463,4 +465,33 @@ export function useFactorySessionTeam({
 
 export function useFactorySessionRole(session: Parameters<typeof useFactorySessionTeam>[0]) {
   return useFactorySessionTeam(session)?.role ?? null;
+}
+
+/**
+ * A top-level role session's tab title: its project's name for the Lead, and
+ * "<Role> · <Project>" for other roles. Reads only what the page has already
+ * loaded, and is null until the role and project are known.
+ */
+export function useFactoryRoleTabTitle(
+  session: Pick<Session, "id" | "parentSessionId" | "projectId" | "labels"> | null | undefined,
+): string | null {
+  const topLevelRole = session?.parentSessionId == null && isFactoryRoleSession(session);
+  const role = useFactorySessionRole({
+    sessionId: topLevelRole ? session?.id : null,
+    projectId: session?.projectId,
+    labels: session?.labels,
+    cacheOnly: true,
+  });
+  const projectId = role ? session?.projectId : null;
+  const { data: projects } = useProjects({ enabled: false });
+  const { data: sharedProject } = useQuery({
+    queryKey: projectByIdKey(projectId),
+    queryFn: () => getProject(projectId!),
+    enabled: false,
+  });
+  const projectName =
+    projects?.find((project) => project.id === projectId)?.name ??
+    (projectId != null && sharedProject?.id === projectId ? sharedProject.name : null);
+  if (!role || !projectName) return null;
+  return role.is_lead ? projectName : joinTitle(role.name, projectName);
 }
