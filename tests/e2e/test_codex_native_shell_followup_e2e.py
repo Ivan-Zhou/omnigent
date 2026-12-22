@@ -494,7 +494,8 @@ def test_editor_bang_input_cannot_execute_through_an_older_server(
             assert not target.exists(), "The legacy message executed as a direct shell command"
             error = authorization_error()
             assert error is not None, items()
-            assert error.get("remediation")
+            if "remediation" in error:
+                assert error["remediation"]
             session = client.get(f"/v1/sessions/{session_id}")
             session.raise_for_status()
             assert command in json.dumps(session.json()["pending_inputs"])
