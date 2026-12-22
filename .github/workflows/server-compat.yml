@@ -18,7 +18,8 @@ name: Backwards-Compat
 #
 # Triggers:
 #   workflow_dispatch   manual; optional `versions` CSV overrides the set.
-#   schedule            every 12h; full pairwise over main + all final tags.
+#   schedule            every 12h on the canonical repository; full pairwise
+#                       over main + all final tags.
 
 on:
   workflow_dispatch:
@@ -68,7 +69,9 @@ jobs:
   # runs on schedule/dispatch and covers the broader version history.
   resolve-latest:
     name: Resolve latest stable tag
-    # PRs: always. Schedule/dispatch: always.
+    # PRs and dispatch: always. Schedule: canonical repository only, so forks
+    # don't run (and email about) the 12-hourly sweep.
+    if: ${{ github.event_name != 'schedule' || github.repository == 'omnigent-ai/omnigent' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -166,8 +169,9 @@ jobs:
   setup:
     name: setup
     # The full pairwise matrix is expensive — skip it on PR triggers (the
-    # fast smoke jobs above cover the PR case).
-    if: github.event_name != 'pull_request'
+    # fast smoke jobs above cover the PR case). Schedule: canonical repository
+    # only (see resolve-latest).
+    if: ${{ github.event_name != 'pull_request' && (github.event_name != 'schedule' || github.repository == 'omnigent-ai/omnigent') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -260,7 +264,8 @@ jobs:
   # tests/e2e_ui for every old server tag × shard (server axis only).
   setup-ui:
     name: setup-ui
-    if: github.event_name != 'pull_request'
+    # Same trigger gate as setup.
+    if: ${{ github.event_name != 'pull_request' && (github.event_name != 'schedule' || github.repository == 'omnigent-ai/omnigent') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
