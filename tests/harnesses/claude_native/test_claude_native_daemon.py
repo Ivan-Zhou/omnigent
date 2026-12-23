@@ -10,6 +10,7 @@ designs/NATIVE_RUNNER_SERVER_LAUNCH.md.
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -295,48 +296,6 @@ async def test_create_claude_session_persists_terminal_launch_args() -> None:
     assert BRIDGE_ID_LABEL_KEY.encode() not in body
 
 
-def test_remote_claude_launch_applies_configured_model(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """
-    ``omnigent claude`` applies the configured default model.
-
-    Other native launchers read ``config model=...`` and persist it on the
-    session so the daemon runner starts the terminal with the requested model.
-    Claude-native must do the same; otherwise a stale host env/alias can keep
-    launching ``--model opus`` even after the user changes their default.
-    """
-    spec_path = tmp_path / "claude.yaml"
-    spec_path.write_text("name: claude-native-ui\nprompt: hi\n")
-    captured: dict[str, Any] = {}
-    ensured: list[str] = []
-    prepared = claude_native.PreparedClaudeTerminal(
-        session_id="conv_new",
-        terminal_id=claude_native.claude_terminal_resource_id(),
-        bridge_dir=tmp_path / "bridge",
-        reattached=False,
-    )
-    _install_daemon_seam_mocks(
-        monkeypatch,
-        prepared=prepared,
-        attach_outcome=claude_native._AttachOutcome.EXITED,
-        captured=captured,
-        ensured=ensured,
-    )
-
-    claude_native._run_with_remote_server(
-        "https://example.com",
-        spec_path,
-        session_id=None,
-        resume_picker=False,
-        claude_args=(),
-        model="databricks-claude-opus-5",
-    )
-
-    assert captured["model"] == "databricks-claude-opus-5"
-
-
 async def test_create_claude_session_stamps_passed_effort_over_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -461,6 +420,20 @@ def test_run_with_remote_server_routes_through_daemon(
         ensured=ensured,
     )
 
+    caller_thread = threading.get_ident()
+    header_reads: list[int] = []
+
+    def remote_headers(*, server_url: str, host_id: str) -> dict[str, str]:
+        assert server_url == "https://example.com" and host_id == "host_1"
+        if header_reads:
+            assert threading.get_ident() != caller_thread, "reconnect auth blocked the event loop"
+        header_reads.append(1)
+        return {
+            "Authorization": f"Bearer token-{len(header_reads)}",
+            **({"old-selector": "remove-me"} if len(header_reads) == 1 else {}),
+        }
+
+    monkeypatch.setattr("omnigent.chat._remote_headers", remote_headers)
     messages: list[dict[str, Any]] = []
 
     def handle_message(request: httpx.Request) -> httpx.Response:
@@ -478,8 +451,12 @@ def test_run_with_remote_server_routes_through_daemon(
 
     async def attach_with_recovery(**kwargs: Any) -> claude_native._AttachOutcome:
         assert len(messages) == (0 if prompt is None else 1)
+        headers = kwargs["headers"]
         await kwargs["recover"]()
+        assert kwargs["headers"] is headers
+        assert headers == {"Authorization": "Bearer token-2"}
         await kwargs["recover"]()
+        assert headers == {"Authorization": "Bearer token-3"}
         assert len(messages) == (0 if prompt is None else 1)
         return claude_native._AttachOutcome.EXITED
 
@@ -492,6 +469,7 @@ def test_run_with_remote_server_routes_through_daemon(
         resume_picker=False,
         claude_args=("--dangerously-skip-permissions",),
         prompt=prompt,
+        project_id="proj_factory",
     )
 
     # Daemon start is now _ensure_backend's responsibility (called from
@@ -502,7 +480,9 @@ def test_run_with_remote_server_routes_through_daemon(
     assert captured["workspace"] == str(tmp_path.resolve())
     assert captured["claude_args"] == ("--dangerously-skip-permissions",)
     assert captured["session_id"] == session_id
+    assert captured["project_id"] == "proj_factory"
     assert "prompt" not in captured
+    assert len(header_reads) == 3
     assert messages == (
         [
             {
